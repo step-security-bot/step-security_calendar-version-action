@@ -5,40 +5,40 @@ import fs from 'fs';
 import { Octokit } from '@octokit/rest';
 import { Context } from '@actions/github/lib/context';
 import { ActionLogger, CalverConfig, HookSystem, hookNames, loadConfig, TagCache } from './support';
-import { validateInputs, ValidationError, VersionGenerator } from './versioning';
+import { validateInputs, ValidationError, CalverBuilder, ReleaseContext } from './versioning';
 
-// ── Git manager ───────────────────────────────────────────────────────────────
+// ── Repo client ───────────────────────────────────────────────────────────────
 
-interface ReleaseOptions {
+interface PublishOptions {
     prerelease?: boolean;
     draft?: boolean;
 }
 
-async function collectStdout(cmd: string, args: string[]): Promise<string> {
-    let out = '';
+async function captureOutput(cmd: string, args: string[]): Promise<string> {
+    let buf = '';
     await exec.exec(cmd, args, {
-        listeners: { stdout: (data: Buffer) => { out += data.toString(); } },
+        listeners: { stdout: (chunk: Buffer) => { buf += chunk.toString(); } },
     });
-    return out;
+    return buf;
 }
 
-class GitManager {
-    async getTags(): Promise<string[]> {
-        const out = await collectStdout('git', ['tag']);
-        return out.split('\n').filter(Boolean);
+class RepoClient {
+    async listTags(): Promise<string[]> {
+        const raw = await captureOutput('git', ['tag']);
+        return raw.split('\n').filter(Boolean);
     }
 
-    async createTag(version: string): Promise<void> {
+    async pushTag(version: string): Promise<void> {
         await exec.exec('git', ['tag', version]);
         await exec.exec('git', ['push', 'origin', version]);
     }
 
-    async createRelease(
+    async publishRelease(
         version: string,
         releaseType: string,
         octokit: Octokit,
         context: Context,
-        options: ReleaseOptions = {}
+        options: PublishOptions = {}
     ): Promise<void> {
         await octokit.rest.repos.createRelease({
             ...context.repo,
@@ -50,20 +50,20 @@ class GitManager {
     }
 }
 
-// ── Version lock ──────────────────────────────────────────────────────────────
+// ── Tag guard ─────────────────────────────────────────────────────────────────
 
-const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+const pause = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
-class VersionLock {
-    constructor(private readonly gitManager: GitManager) {}
+class TagGuard {
+    constructor(private readonly client: RepoClient) {}
 
-    async acquireLock(version: string, maxRetries = 3, delay = 1000): Promise<boolean> {
+    async reserve(version: string, maxRetries = 3, delay = 1000): Promise<boolean> {
         for (let attempt = 0; attempt < maxRetries; attempt++) {
             try {
                 await exec.exec('git', ['fetch', '--tags', '--force']);
-                const tags = await this.gitManager.getTags();
+                const tags = await this.client.listTags();
                 if (!tags.includes(version)) return true;
-                if (attempt < maxRetries - 1) await sleep(delay);
+                if (attempt < maxRetries - 1) await pause(delay);
             } catch (err) {
                 core.warning(`Lock acquisition attempt ${attempt + 1} failed: ${err instanceof Error ? err.message : String(err)}`);
             }
@@ -126,18 +126,18 @@ async function resolveConfig(): Promise<{ format: string; dateFormat: string }> 
 
 async function buildVersionContext(
     tagCache: TagCache,
-    generator: VersionGenerator,
+    builder: CalverBuilder,
     now: Date,
 ): Promise<{ tags: string[]; cachedCount: number }> {
-    const cached = tagCache.get(generator.format, now);
+    const cached = tagCache.get(builder.format, now);
 
     if (cached === undefined) {
         ActionLogger.debug('Cache miss, fetching tags from Git');
-        const git = new GitManager();
-        const fetchedTags = await git.getTags();
+        const repo = new RepoClient();
+        const fetchedTags = await repo.listTags();
         ActionLogger.debug('Existing tags', fetchedTags);
-        const count = generator.findHighestCount(fetchedTags, generator.generatePattern(now));
-        tagCache.set(generator.format, now, count);
+        const count = builder.latestCount(fetchedTags, builder.resolvePattern(now));
+        tagCache.set(builder.format, now, count);
         return { tags: fetchedTags, cachedCount: count };
     }
 
@@ -145,48 +145,41 @@ async function buildVersionContext(
     return { tags: [], cachedCount: cached };
 }
 
+async function execute(hooks: HookSystem, tagCache: TagCache): Promise<string> {
+    const config = await resolveConfig();
+    ActionLogger.debug('Configuration loaded', config);
+    validateInputs(config.format, config.dateFormat);
+
+    const builder = new CalverBuilder(config.format, config.dateFormat);
+    const guard = new TagGuard(new RepoClient());
+    const now = new Date();
+
+    const { tags, cachedCount } = await buildVersionContext(tagCache, builder, now);
+    const version = builder.build({ date: now, tags, cachedCount } as ReleaseContext);
+
+    await hooks.trigger(hookNames.PRE_VERSION, { version });
+
+    if (!await guard.reserve(version)) {
+        throw new Error('Failed to acquire version lock. Version might already exist.');
+    }
+
+    await hooks.trigger(hookNames.POST_VERSION, { version });
+    return version;
+}
+
 async function run(): Promise<void> {
     await validateSubscription();
 
-    const hooks = new HookSystem();
-    const tagCache = new TagCache();
-
     try {
-        const config = await resolveConfig();
-        ActionLogger.debug('Configuration loaded', config);
-
-        validateInputs(config.format, config.dateFormat);
-
-        const generator = new VersionGenerator(config.format, config.dateFormat);
-        const gitManager = new GitManager();
-        const versionLock = new VersionLock(gitManager);
-
-        const now = new Date();
-        const { tags, cachedCount } = await buildVersionContext(tagCache, generator, now);
-
-        const version = generator.generate({ date: now, tags, cachedCount });
-
-        await hooks.trigger(hookNames.PRE_VERSION, { version });
-
-        if (!await versionLock.acquireLock(version)) {
-            throw new Error('Failed to acquire version lock. Version might already exist.');
-        }
-
-        await hooks.trigger(hookNames.POST_VERSION, { version });
-
+        const version = await execute(new HookSystem(), new TagCache());
         core.setOutput('version', version);
         ActionLogger.info(`✨ Successfully generated version: ${version}`);
-
     } catch (error) {
-        if (error instanceof ValidationError) {
-            ActionLogger.error(`Validation Error: ${error.message}`);
-            core.setFailed(`Validation Error: ${error.message}`);
-            return;
-        }
-
+        const isValidation = error instanceof ValidationError;
         const msg = error instanceof Error ? error.message : String(error);
-        ActionLogger.error(`Error: ${msg}`);
-        core.setFailed(`Error: ${msg}`);
+        const label = isValidation ? 'Validation Error' : 'Error';
+        ActionLogger.error(`${label}: ${msg}`);
+        core.setFailed(`${label}: ${msg}`);
     }
 }
 

@@ -6,53 +6,6 @@ Automatically derive date-stamped version numbers from your calendar and push th
 
 ---
 
-## How it works
-
-The action reads existing git tags, finds the highest build counter for today's date, increments it by one, and returns the result as a workflow output. Optionally it can push the tag and create a GitHub release in the same step.
-
----
-
-## Tokens
-
-Build the `dateFormat` string from any combination of the tokens below.
-
-| Token | Meaning | Example |
-|-------|---------|---------|
-| `YYYY` | Full four-digit year | `2026` |
-| `YY` | Short year (no leading zero) | `26` |
-| `0Y` | Short year, zero-padded | `06` |
-| `MM` | Month (no leading zero) | `1`–`12` |
-| `0M` | Month, zero-padded | `01`–`12` |
-| `WW` | ISO week number (no leading zero) | `1`–`53` |
-| `0W` | ISO week number, zero-padded | `01`–`53` |
-| `DD` | Day of month (no leading zero) | `1`–`31` |
-| `0D` | Day of month, zero-padded | `01`–`31` |
-
-The `format` string accepts two special placeholders:
-
-- `%NOW%` — replaced with the date segment produced by `dateFormat`
-- `%MICRO%` — replaced with an auto-incrementing integer that resets whenever the date segment changes
-
----
-
-## Inputs
-
-| Name | Required | Default | Description |
-|------|----------|---------|-------------|
-| `format` | No | `%NOW%-%MICRO%` | Full version template containing `%NOW%` and optionally `%MICRO%` |
-| `dateFormat` | No | `YYYY.0M.0D` | Date segment format built from the tokens above |
-| `tag` | No | `false` | Push a git tag for the generated version |
-| `release` | No | — | GitHub release type: `latest` or `pre`. Leave empty to skip |
-| `github-token` | No | — | Required when `tag: true` or `release` is set |
-
-## Outputs
-
-| Name | Description |
-|------|-------------|
-| `version` | The fully resolved version string, e.g. `2026.01.3` |
-
----
-
 ## Quickstart
 
 ```yaml
@@ -71,6 +24,49 @@ The `format` string accepts two special placeholders:
 
 ---
 
+## Inputs & Outputs
+
+**Inputs**
+
+| Name | Default | Description |
+|------|---------|-------------|
+| `format` | `%NOW%-%MICRO%` | Full version template containing `%NOW%` and optionally `%MICRO%` |
+| `dateFormat` | `YYYY.0M.0D` | Date segment format built from the tokens below |
+| `tag` | `false` | Push a git tag for the generated version |
+| `release` | — | GitHub release type: `latest` or `pre`. Leave empty to skip |
+| `github-token` | — | Required when `tag: true` or `release` is set |
+
+**Outputs**
+
+| Name | Description |
+|------|-------------|
+| `version` | The fully resolved version string, e.g. `2026.01.3` |
+
+---
+
+## Tokens
+
+Build the `dateFormat` string from any combination of these tokens.
+
+| Token | Meaning | Example |
+|-------|---------|---------|
+| `YYYY` | Full four-digit year | `2026` |
+| `YY` | Short year (no leading zero) | `26` |
+| `0Y` | Short year, zero-padded | `06` |
+| `MM` | Month (no leading zero) | `1`–`12` |
+| `0M` | Month, zero-padded | `01`–`12` |
+| `WW` | ISO week number (no leading zero) | `1`–`53` |
+| `0W` | ISO week number, zero-padded | `01`–`53` |
+| `DD` | Day of month (no leading zero) | `1`–`31` |
+| `0D` | Day of month, zero-padded | `01`–`31` |
+
+The `format` string accepts two placeholders:
+
+- `%NOW%` — replaced with the date segment produced by `dateFormat`
+- `%MICRO%` — auto-incrementing integer, resets whenever the date segment changes
+
+---
+
 ## Format recipes
 
 ### Default  →  `2026.01.07-0`
@@ -78,8 +74,6 @@ The `format` string accepts two special placeholders:
 ```yaml
 uses: step-security/calendar-version-action@v2
 ```
-
-Default `dateFormat` is `YYYY.0M.0D`, default `format` is `%NOW%-%MICRO%`.
 
 ---
 
@@ -175,6 +169,12 @@ jobs:
       - name: Summary
         run: echo "Released ${{ steps.ver.outputs.version }}"
 ```
+
+---
+
+## How it works
+
+The action reads existing git tags, finds the highest build counter for today's date, increments it by one, and returns the result as a workflow output. Optionally it pushes the tag and creates a GitHub release in the same step.
 
 ---
 

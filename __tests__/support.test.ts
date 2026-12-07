@@ -1,102 +1,144 @@
-import { TagCache, HookSystem, hookNames, HookContext } from '../src/support';
-
-// ── TagCache ──────────────────────────────────────────────────────────────────
-
-describe('TagCache', () => {
-    const PATTERN = '%NOW%-%COUNT%';
-    const DATE_A  = new Date('2024-01-28');
-    const DATE_B  = new Date('2024-01-29');
-
-    let cache: TagCache;
-    beforeEach(() => { cache = new TagCache(); });
-
-    test('miss on empty cache', () => {
-        expect(cache.get(PATTERN, DATE_A)).toBeUndefined();
-    });
-
-    test('stores and retrieves a value', () => {
-        cache.set(PATTERN, DATE_A, 5);
-        expect(cache.get(PATTERN, DATE_A)).toBe(5);
-    });
-
-    test('repeated gets return the same value', () => {
-        cache.set(PATTERN, DATE_A, 7);
-        expect(cache.get(PATTERN, DATE_A)).toBe(cache.get(PATTERN, DATE_A));
-    });
-
-    test('different patterns are stored independently', () => {
-        cache.set('alpha-%NOW%', DATE_A, 5);
-        cache.set('beta-%NOW%',  DATE_A, 10);
-        expect(cache.get('alpha-%NOW%', DATE_A)).toBe(5);
-        expect(cache.get('beta-%NOW%',  DATE_A)).toBe(10);
-    });
-
-    test('same pattern on different dates are stored independently', () => {
-        cache.set(PATTERN, DATE_A, 5);
-        cache.set(PATTERN, DATE_B, 10);
-        expect(cache.get(PATTERN, DATE_A)).toBe(5);
-        expect(cache.get(PATTERN, DATE_B)).toBe(10);
-    });
-
-    test('clear wipes all entries', () => {
-        cache.set(PATTERN, DATE_A, 5);
-        cache.clear();
-        expect(cache.get(PATTERN, DATE_A)).toBeUndefined();
-    });
-});
+import { HookSystem, hookNames, HookContext, TagCache } from '../src/support';
 
 // ── HookSystem ────────────────────────────────────────────────────────────────
 
-describe('HookSystem', () => {
-    let hs: HookSystem;
-    beforeEach(() => { hs = new HookSystem(); });
+describe('hookNames constants', () => {
+    it('exposes pre and post version hook identifiers', () => {
+        expect(hookNames.PRE_VERSION).toBe('preVersion');
+        expect(hookNames.POST_VERSION).toBe('postVersion');
+    });
+});
 
-    test('hookNames has the expected string values', () => {
-        expect(hookNames).toStrictEqual({
-            PRE_VERSION: 'preVersion',
-            POST_VERSION: 'postVersion',
+describe('HookSystem — registration and dispatch', () => {
+    it('returns the original context when no hook is registered for the event', async () => {
+        const sys = new HookSystem();
+        const payload: HookContext = { version: '2026.01.0' };
+        const out = await sys.trigger('noop', payload);
+        expect(out).toBe(payload);
+    });
+
+    it('passes context through a single registered handler', async () => {
+        const sys = new HookSystem();
+        sys.register('release', async ctx => ({ ...ctx, signed: true } as HookContext));
+        const out = await sys.trigger('release', { version: '1.0.0' });
+        expect(out).toEqual({ version: '1.0.0', signed: true });
+    });
+
+    it('chains two handlers so the second receives the first handler output', async () => {
+        const sys = new HookSystem();
+        sys.register('pipe', async ctx => ({ ...ctx, step: 'a' } as HookContext));
+        sys.register('pipe', async ctx => ({ ...ctx, step: ctx.version ? ctx.version + '+b' : 'b' } as HookContext));
+        const out = await sys.trigger('pipe', { version: 'v1' });
+        expect(out).toEqual({ version: 'v1', step: 'v1+b' });
+    });
+
+    it('fires handlers in registration order', async () => {
+        const sys = new HookSystem();
+        const fired: string[] = [];
+        sys.register('ord', async ctx => { fired.push('first');  return ctx; });
+        sys.register('ord', async ctx => { fired.push('second'); return ctx; });
+        sys.register('ord', async ctx => { fired.push('third');  return ctx; });
+        await sys.trigger('ord', {});
+        expect(fired).toEqual(['first', 'second', 'third']);
+    });
+
+    it('awaits async handlers before continuing the chain', async () => {
+        const sys = new HookSystem();
+        const timeline: number[] = [];
+        sys.register('async', async ctx => {
+            await new Promise(r => setTimeout(r, 15));
+            timeline.push(1);
+            return ctx;
         });
-    });
-
-    test('trigger with no registered callbacks returns context unchanged', async () => {
-        const ctx: HookContext = { version: '1.0.0' };
-        await expect(hs.trigger('unregistered', ctx)).resolves.toBe(ctx);
-    });
-
-    test('registered callback receives context and can mutate it', async () => {
-        const spy = jest.fn(async (c: HookContext) => ({ ...c, touched: true } as HookContext));
-        hs.register('ev', spy);
-
-        const result = await hs.trigger('ev', { version: 'x' });
-
-        expect(spy).toHaveBeenCalledWith({ version: 'x' });
-        expect(result).toStrictEqual({ version: 'x', touched: true });
-    });
-
-    test('multiple callbacks run sequentially in registration order', async () => {
-        const order: number[] = [];
-        hs.register('ev', async c => { order.push(1); return c; });
-        hs.register('ev', async c => { order.push(2); return c; });
-
-        await hs.trigger('ev', {});
-        expect(order).toStrictEqual([1, 2]);
-    });
-
-    test('each callback receives the output of the previous one', async () => {
-        hs.register('ev', async c => ({ ...c, a: true } as HookContext));
-        hs.register('ev', async c => ({ ...c, b: true } as HookContext));
-
-        const result = await hs.trigger('ev', { start: true } as HookContext);
-        expect(result).toStrictEqual({ start: true, a: true, b: true });
-    });
-
-    test('async callbacks are awaited before the next one runs', async () => {
-        hs.register('ev', async c => {
-            await new Promise(r => setTimeout(r, 10));
-            return { ...c, delayed: true } as HookContext;
+        sys.register('async', async ctx => {
+            timeline.push(2);
+            return ctx;
         });
+        await sys.trigger('async', {});
+        expect(timeline).toEqual([1, 2]);
+    });
 
-        const result = await hs.trigger('ev', {});
-        expect(result).toStrictEqual({ delayed: true });
+    it('accumulates fields across the entire handler chain', async () => {
+        const sys = new HookSystem();
+        sys.register('acc', async ctx => ({ ...ctx, a: 1 } as HookContext));
+        sys.register('acc', async ctx => ({ ...ctx, b: 2 } as HookContext));
+        sys.register('acc', async ctx => ({ ...ctx, c: 3 } as HookContext));
+        const out = await sys.trigger('acc', {});
+        expect(out).toEqual({ a: 1, b: 2, c: 3 });
+    });
+
+    it('isolates handlers registered under different event names', async () => {
+        const sys = new HookSystem();
+        sys.register('x', async ctx => ({ ...ctx, fromX: true } as HookContext));
+        sys.register('y', async ctx => ({ ...ctx, fromY: true } as HookContext));
+        const outX = await sys.trigger('x', {});
+        const outY = await sys.trigger('y', {});
+        expect(outX).toEqual({ fromX: true });
+        expect(outY).toEqual({ fromY: true });
+    });
+});
+
+// ── TagCache ──────────────────────────────────────────────────────────────────
+
+describe('TagCache — key isolation', () => {
+    it('returns undefined for a key that was never written', () => {
+        const c = new TagCache();
+        expect(c.get('%NOW%.%MICRO%', new Date('2026-01-07'))).toBeUndefined();
+    });
+
+    it('returns the value that was written for the same pattern and date', () => {
+        const c = new TagCache();
+        const d = new Date('2026-01-07');
+        c.set('p', d, 3);
+        expect(c.get('p', d)).toBe(3);
+    });
+
+    it('distinguishes two different patterns on the same date', () => {
+        const c = new TagCache();
+        const d = new Date('2026-06-01');
+        c.set('fmt-a', d, 0);
+        c.set('fmt-b', d, 9);
+        expect(c.get('fmt-a', d)).toBe(0);
+        expect(c.get('fmt-b', d)).toBe(9);
+    });
+
+    it('distinguishes the same pattern on two consecutive days', () => {
+        const c = new TagCache();
+        const mon = new Date('2026-06-01');
+        const tue = new Date('2026-06-02');
+        c.set('p', mon, 2);
+        c.set('p', tue, 7);
+        expect(c.get('p', mon)).toBe(2);
+        expect(c.get('p', tue)).toBe(7);
+    });
+
+    it('overwrites an existing entry with a newer value', () => {
+        const c = new TagCache();
+        const d = new Date('2026-01-01');
+        c.set('p', d, 1);
+        c.set('p', d, 5);
+        expect(c.get('p', d)).toBe(5);
+    });
+});
+
+describe('TagCache — clear', () => {
+    it('makes every previously stored key a miss', () => {
+        const c = new TagCache();
+        const d1 = new Date('2026-01-01');
+        const d2 = new Date('2026-02-01');
+        c.set('x', d1, 1);
+        c.set('y', d2, 2);
+        c.clear();
+        expect(c.get('x', d1)).toBeUndefined();
+        expect(c.get('y', d2)).toBeUndefined();
+    });
+
+    it('allows fresh writes after a clear', () => {
+        const c = new TagCache();
+        const d = new Date('2026-01-01');
+        c.set('p', d, 10);
+        c.clear();
+        c.set('p', d, 0);
+        expect(c.get('p', d)).toBe(0);
     });
 });

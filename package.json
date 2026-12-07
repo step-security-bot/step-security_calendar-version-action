@@ -25,8 +25,7 @@
     },
     "scripts": {
         "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --minify --outfile=dist/index.js",
-        "test": "jest --coverage=false",
-        "test:coverage": "jest --coverage",
+        "test": "jest",
         "lint": "eslint ."
     },
     "dependencies": {

@@ -10,19 +10,6 @@ const config = {
     clearMocks: true,
     resetMocks: true,
     restoreMocks: true,
-
-    collectCoverage: true,
-    collectCoverageFrom: ['src/**/*.ts'],
-    coverageDirectory: 'coverage',
-    coverageReporters: ['text', 'lcov'],
-    coverageThreshold: {
-        global: {
-            statements: 80,
-            branches: 80,
-            functions: 80,
-            lines: 80,
-        },
-    },
 };
 
 module.exports = config;

@@ -1,5 +1,28 @@
 import { getWeek } from 'date-fns';
 
+// ── Input validation ──────────────────────────────────────────────────────────
+
+export class ValidationError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'ValidationError';
+    }
+}
+
+export function validateInputs(format: string, dateFormat: string): boolean {
+    if (!format.includes('%NOW%')) {
+        throw new ValidationError('Format must include %NOW% placeholder');
+    }
+    try {
+        applyDateTokens(new Date(), dateFormat);
+    } catch (err) {
+        throw new ValidationError(
+            `Invalid date format: ${dateFormat}. Error: ${err instanceof Error ? err.message : String(err)}`
+        );
+    }
+    return true;
+}
+
 // ── CalVer formatter ─────────────────────────────────────────────────────────
 
 type TokenResolver = (d: Date) => string;
@@ -18,54 +41,27 @@ const TOKEN_MAP: Record<string, TokenResolver> = {
 
 const TOKEN_PATTERN = /YYYY|YY|0Y|MM|0M|WW|0W|DD|0D/g;
 
-export function formatCalverDate(date: Date, pattern: string): string {
+export function applyDateTokens(date: Date, pattern: string): string {
     return pattern.replace(TOKEN_PATTERN, token => TOKEN_MAP[token]?.(date) ?? token);
 }
 
-export const CalverFormatter = { formatDate: formatCalverDate };
+export const CalverFormatter = { formatDate: applyDateTokens };
 
-// ── Input validation ──────────────────────────────────────────────────────────
+// ── Version builder ───────────────────────────────────────────────────────────
 
-export class ValidationError extends Error {
-    constructor(message: string) {
-        super(message);
-        this.name = 'ValidationError';
-    }
-}
-
-export function validateInputs(format: string, dateFormat: string): boolean {
-    if (!format.includes('%NOW%')) {
-        throw new ValidationError('Format must include %NOW% placeholder');
-    }
-    try {
-        formatCalverDate(new Date(), dateFormat);
-    } catch (err) {
-        throw new ValidationError(
-            `Invalid date format: ${dateFormat}. Error: ${err instanceof Error ? err.message : String(err)}`
-        );
-    }
-    return true;
-}
-
-// ── Version generator ─────────────────────────────────────────────────────────
-
-export interface VersionContext {
+export interface ReleaseContext {
     date: Date;
     tags: string[];
     cachedCount?: number;
 }
 
-export class VersionGenerator {
+export class CalverBuilder {
     constructor(
         readonly format: string,
         readonly dateFormat: string,
     ) {}
 
-    generatePattern(date: Date): string {
-        return this.format.replace('%NOW%', formatCalverDate(date, this.dateFormat));
-    }
-
-    findHighestCount(tags: string[], pattern: string): number {
+    latestCount(tags: string[], pattern: string): number {
         const [beforeMicro, afterMicro] = pattern.split('%MICRO%');
         const re = new RegExp(`^${beforeMicro}([0-9]+)${afterMicro}$`);
         return tags.reduce((max, tag) => {
@@ -74,11 +70,19 @@ export class VersionGenerator {
         }, -1);
     }
 
-    generate(ctx: VersionContext): string {
-        const pattern = this.generatePattern(ctx.date);
+    resolvePattern(date: Date): string {
+        return this.format.replace('%NOW%', applyDateTokens(date, this.dateFormat));
+    }
+
+    build(ctx: ReleaseContext): string {
+        const pattern = this.resolvePattern(ctx.date);
         const highest = ctx.cachedCount !== undefined && ctx.cachedCount >= 0
             ? ctx.cachedCount
-            : this.findHighestCount(ctx.tags, pattern);
+            : this.latestCount(ctx.tags, pattern);
         return pattern.replace('%MICRO%', (highest + 1).toString());
     }
 }
+
+export const VersionGenerator = CalverBuilder;
+export type VersionContext = ReleaseContext;
+export const formatCalverDate = applyDateTokens;
