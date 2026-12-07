@@ -51,8 +51,8 @@ inputs:
 outputs:
   version:
     description: >
-      The complete version string computed by this action, ready to use in
-      downstream steps as ${{ steps.<id>.outputs.version }}.
+      The complete version string computed by this action, e.g. 2026.01.3.
+      Reference it in downstream steps via the step outputs context.
 
 runs:
   using: 'node24'
