@@ -1,0 +1,59 @@
+name: 'CalVer Release Versioner'
+description: >
+  Derives a date-stamped version number from the current date and the highest
+  existing tag, then optionally creates a git tag and GitHub release.
+  Implements the Calendar Versioning scheme defined at https://calver.org.
+
+branding:
+  icon: calendar
+  color: green
+
+inputs:
+  format:
+    required: false
+    default: '%NOW%.%MICRO%'
+    description: >
+      Full version template. Must contain %NOW% (replaced with the formatted
+      date) and may contain %MICRO% (replaced with an auto-incrementing integer
+      that resets each time the date segment changes).
+      Example: '%NOW%.%MICRO%' → '2026.01.3'
+
+  dateFormat:
+    required: false
+    default: 'YYYY.0M'
+    description: >
+      Controls the date segment substituted for %NOW%. Build the token from:
+      YYYY = 4-digit year, YY = 2-digit year, 0Y = zero-padded 2-digit year,
+      MM = month, 0M = zero-padded month, WW = ISO week, 0W = zero-padded
+      ISO week, DD = day of month, 0D = zero-padded day of month.
+      Example: 'YYYY.0M.0D' → '2026.01.07'
+
+  tag:
+    required: false
+    default: 'false'
+    description: >
+      When set to true, the action pushes a lightweight git tag for the
+      generated version after acquiring the version lock.
+
+  release:
+    required: false
+    description: >
+      GitHub release type to create alongside the tag. Accepted values:
+      'latest' (standard release) or 'pre' (pre-release). Leave empty to
+      skip release creation entirely.
+
+  github-token:
+    required: false
+    description: >
+      Personal access token or the built-in GITHUB_TOKEN secret. Required
+      whenever tag is true or release is set.
+
+outputs:
+  version:
+    description: >
+      The complete version string computed by this action, ready to use in
+      downstream steps as ${{ steps.<id>.outputs.version }}.
+
+runs:
+  using: 'node24'
+  main: 'dist/index.js'
