@@ -1,0 +1,48 @@
+{
+    "name": "calendar-version-action",
+    "version": "2.0.0",
+    "description": "GitHub Action that generates Calendar Versioned tags and releases",
+    "license": "MIT",
+    "author": "step-security",
+    "main": "dist/index.js",
+    "homepage": "https://github.com/step-security/calendar-version-action#readme",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/step-security/calendar-version-action.git"
+    },
+    "bugs": {
+        "url": "https://github.com/step-security/calendar-version-action/issues"
+    },
+    "keywords": [
+        "github-actions",
+        "calver",
+        "versioning",
+        "calendar-versioning",
+        "release"
+    ],
+    "engines": {
+        "node": ">=24.0.0"
+    },
+    "scripts": {
+        "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --minify --outfile=dist/index.js",
+        "test": "jest",
+        "lint": "eslint ."
+    },
+    "dependencies": {
+        "@actions/core": "^3.0.1",
+        "@actions/exec": "^3.0.0",
+        "@actions/github": "^9.1.1",
+        "@octokit/rest": "^22.0.1",
+        "axios": "^1.21.0",
+        "date-fns": "^3.3.1"
+    },
+    "devDependencies": {
+        "@types/jest": "^30.0.0",
+        "@types/node": "^24.12.2",
+        "esbuild": "^0.28.0",
+        "eslint": "^8.56.0",
+        "jest": "^30.3.0",
+        "ts-jest": "^29.4.9",
+        "typescript": "^5.9.3"
+    }
+}
